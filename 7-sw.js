@@ -1,4 +1,4 @@
-const CACHE = "sawti-v2";
+const CACHE = "sawti-v3";
 const ASSETS = [
   "./",
   "./index.html",
