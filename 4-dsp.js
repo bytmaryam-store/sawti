@@ -433,3 +433,125 @@ export function toInt16(x) {
   }
   return out;
 }
+
+/* ---------------- spectral gate: second suppression stage ---------------- */
+
+// Magnitude spectrogram of a signal, plus the per-frame minimum-statistics
+// noise estimate built from it. Call it on the raw input, where the pauses
+// still contain the real background, so the estimate knows what the noise
+// actually looks like.
+export function noiseFloorSpectrum(x, N = 1024) {
+  const hop = N >> 2;
+  const half = (N >> 1) + 1;
+  const win = new Float64Array(N);
+  for (let i = 0; i < N; i++) win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N);
+  const pad = N;
+  const total = x.length + 2 * pad;
+  const nFrames = Math.max(1, Math.floor((total - N) / hop) + 1);
+  const re = new Float64Array(N), im = new Float64Array(N);
+  const mag = new Float32Array(nFrames * half);
+  for (let f = 0; f < nFrames; f++) {
+    const start = f * hop;
+    for (let i = 0; i < N; i++) {
+      const idx = start + i - pad;
+      re[i] = idx >= 0 && idx < x.length ? x[idx] * win[i] : 0;
+      im[i] = 0;
+    }
+    fft(re, im, false);
+    const base = f * half;
+    for (let k = 0; k < half; k++) mag[base + k] = Math.hypot(re[k], im[k]);
+  }
+  // Per-bin minimum over the last 1.2 s, times a bias: the smallest magnitude a
+  // bin reached recently is the background in that bin, and a bias puts the
+  // estimate back on the mean level instead of far below it. Speech keeps
+  // moving between bins and over time, so a bin's recent minimum is its noise.
+  const W = Math.max(8, Math.round((1.2 * SR) / hop));
+  const BIAS = 26;
+  const noise = new Float32Array(nFrames * half);
+  const dq = new Int32Array(nFrames);
+  const col = new Float32Array(nFrames);
+  for (let k = 0; k < half; k++) {
+    for (let f = 0; f < nFrames; f++) col[f] = mag[f * half + k];
+    let head = 0, tail = 0;
+    for (let f = 0; f < nFrames; f++) {
+      while (head < tail && dq[head] <= f - W) head++;
+      while (head < tail && col[dq[tail - 1]] >= col[f]) tail--;
+      dq[tail++] = f;
+      noise[f * half + k] = col[dq[head]] * BIAS;
+    }
+  }
+  return { noise, nFrames, half, hop };
+}
+
+// Spectral suppression of what the first stage leaves behind. The noise
+// estimate can come from the raw input (`est`), which is the useful case: the
+// neural denoiser has already pulled the background down, so the residual is
+// that same noise, quieter. `strength` 0..100 moves the over-subtraction and
+// how deep the gain floor sits.
+export function spectralGate(x, strength = 60, est = null, N = 1024) {
+  const hop = N >> 2;
+  const half = (N >> 1) + 1;
+  const win = new Float64Array(N);
+  for (let i = 0; i < N; i++) win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N);
+  const pad = N;
+  const total = x.length + 2 * pad;
+  const nFrames = Math.max(1, Math.floor((total - N) / hop) + 1);
+  const re = new Float64Array(N), im = new Float64Array(N);
+
+  let noise = null, eHalf = half;
+  if (est && est.noise) { noise = est.noise; eHalf = est.half; }
+  else est = noiseFloorSpectrum(x, N);
+  if (est && est.noise && !noise) { noise = est.noise; eHalf = est.half; }
+
+  const s = clamp(strength, 0, 100) / 100;
+  // the first stage already took part of the noise out, so only a share of the
+  // input estimate is left to subtract; strength widens how much we take
+  const beta = 0.25 + 0.45 * s;       // share of the input noise still present
+  const alpha = 1.1 + 2.2 * s;        // over-subtraction
+  const floorLin = dbToLin(-(8 + 14 * s)); // deepest gain in a gap
+
+  const acc = new Float64Array(total);
+  const gPrev = new Float32Array(half).fill(1);
+  const gRaw = new Float32Array(half);
+  const gSm = new Float32Array(half);
+  for (let f = 0; f < nFrames; f++) {
+    const start = f * hop;
+    for (let i = 0; i < N; i++) {
+      const idx = start + i - pad;
+      re[i] = idx >= 0 && idx < x.length ? x[idx] * win[i] : 0;
+      im[i] = 0;
+    }
+    fft(re, im, false);
+    const nBase = Math.min(f, Math.max(0, Math.floor(noise ? noise.length / eHalf : 1) - 1)) * eHalf;
+    for (let k = 0; k < half; k++) {
+      const p = re[k] * re[k] + im[k] * im[k];
+      let nz;
+      if (noise) {
+        const kk = Math.min(k, eHalf - 1);
+        nz = noise[nBase + kk] * beta;
+      } else {
+        nz = 0;
+      }
+      const snr = nz > 0 ? p / (alpha * nz * nz + 1e-20) : 1e6;
+      gRaw[k] = snr / (1 + snr);
+    }
+    for (let k = 0; k < half; k++) {
+      const a = gRaw[k > 0 ? k - 1 : 0], c = gRaw[k < half - 1 ? k + 1 : half - 1];
+      gSm[k] = 0.25 * a + 0.5 * gRaw[k] + 0.25 * c;
+    }
+    for (let k = 0; k < half; k++) {
+      const target = Math.max(floorLin, gSm[k]);
+      const prev = gPrev[k];
+      // open quickly so consonants stay, close a little slower so tails don't chop
+      const g = target > prev ? 0.55 * prev + 0.45 * target : 0.35 * prev + 0.65 * target;
+      gPrev[k] = g;
+      re[k] *= g; im[k] *= g;
+      if (k > 0 && k < N / 2) { const j = N - k; re[j] *= g; im[j] *= g; }
+    }
+    fft(re, im, true);
+    for (let i = 0; i < N; i++) acc[start + i] += re[i] * win[i];
+  }
+  const out = new Float32Array(x.length);
+  for (let i = 0; i < x.length; i++) out[i] = acc[i + pad] / 1.5; // hann² at 75% overlap sums to 1.5
+  return out;
+}
