@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>صوت نضيف</title>
+<meta name="description" content="نضّف تسجيلاتك الصوتية من الدوشة على الموبايل: عزل ضوضاء حقيقي، ضبط مستوى، ومن غير أي صدى.">
+<meta name="theme-color" content="#0b0f14">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="صوت نضيف">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+
+  <header class="head">
+    <div class="mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="26" height="26"><path d="M4 12h1.5M7.5 8v8M11 5v14M14.5 8.5v7M18 10.5v3M20.5 12H22" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/></svg>
+    </div>
+    <div>
+      <h1>صوت نضيف</h1>
+      <p class="sub">تنضيف التسجيلات من الدوشة — من غير صدى خالص</p>
+    </div>
+  </header>
+
+  <!-- 1. start -->
+  <section id="pick" class="card center">
+    <button id="recBtn" class="mic" aria-label="ابدأ التسجيل">
+      <svg viewBox="0 0 24 24" width="34" height="34" aria-hidden="true"><path d="M12 15a3.5 3.5 0 0 0 3.5-3.5V6a3.5 3.5 0 1 0-7 0v5.5A3.5 3.5 0 0 0 12 15Z" fill="currentColor"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/></svg>
+    </button>
+    <div class="mic-label">سجّل دلوقتي</div>
+
+    <label class="filebtn">
+      <input type="file" id="fileInput" accept="audio/*" hidden>
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 16V4m0 0 4 4m-4-4L8 8M4 16v2.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/></svg>
+      <span>أو اختار ملف صوت من الموبايل</span>
+    </label>
+
+    <p class="hint">سجّل في مكان هادي والموبايل على 20 سم من بقك. الدوشة اللي بتتشال أحسن لما تبدأ من تسجيل نضيف.</p>
+
+    <div id="installWrap" hidden>
+      <button id="installBtn" class="ghost small">ثبّت التطبيق على الشاشة</button>
+    </div>
+  </section>
+
+  <!-- 2. recording -->
+  <section id="recording" class="card center" hidden>
+    <div class="rec-dot"></div>
+    <div class="timer" id="recTime">0:00</div>
+    <canvas id="recWave" width="560" height="120" class="recwave"></canvas>
+    <button id="stopBtn" class="stopbtn" aria-label="اقف التسجيل">
+      <span></span>
+    </button>
+    <div class="mic-label">اقف التسجيل</div>
+    <button id="cancelRec" class="linkbtn">إلغاء</button>
+  </section>
+
+  <!-- 3. working -->
+  <section id="working" class="card center" hidden>
+    <div class="spinner" aria-hidden="true"></div>
+    <div class="stage" id="stage">بجهز…</div>
+    <div class="progress"><div id="bar"></div></div>
+    <p class="hint">بيشتغل على الموبايل نفسه — الملف مش بيترفع لأي سيرفر.</p>
+  </section>
+
+  <!-- 4. result -->
+  <section id="result" hidden>
+    <div class="card">
+      <div class="cardtitle">المقارنة</div>
+      <div class="ab">
+        <div class="abcol">
+          <div class="abhead">قبل</div>
+          <canvas id="waveBefore" class="wave"></canvas>
+          <audio id="playerBefore" controls preload="metadata"></audio>
+          <div class="abnum"><span id="noiseBefore" dir="ltr">—</span><small>دوشة الخلفية</small></div>
+        </div>
+        <div class="abcol">
+          <div class="abhead after">بعد</div>
+          <canvas id="waveAfter" class="wave"></canvas>
+          <audio id="playerAfter" controls preload="metadata"></audio>
+          <div class="abnum"><span id="noiseAfter" class="gold" dir="ltr">—</span><small>دوشة الخلفية</small></div>
+        </div>
+      </div>
+      <div class="badge"><bdi id="noiseDrop" dir="ltr">—</bdi> <span id="noiseDropLabel">دوشة أقل</span></div>
+    </div>
+
+    <div class="card stats">
+      <div class="stat"><span id="lufsAfter" dir="ltr">—</span><small>الجهارة</small></div>
+      <div class="stat"><span id="peakAfter" dir="ltr">—</span><small>أعلى قمة</small></div>
+      <div class="stat"><span id="durText" dir="ltr">—</span><small>المدة</small></div>
+    </div>
+
+    <div class="card">
+      <div class="cardtitle">نزّل النسخة النضيفة</div>
+      <div class="dlrow">
+        <button id="dlWav" class="primary">نزّل WAV</button>
+        <button id="dlMp3" class="ghost">نزّل MP3</button>
+      </div>
+      <p class="hint">WAV أعلى جودة (الملف أكبر شوية). MP3 أسهل في الإرسال على واتساب.</p>
+    </div>
+
+    <button id="againBtn" class="linkbtn wide">نضّف تسجيل تاني</button>
+  </section>
+
+  <details class="about card">
+    <summary>إيه اللي بيحصل بالظبط؟ وإيه حدود الأداة</summary>
+    <ul>
+      <li><b>عزل الدوشة:</b> محرك RNNoise (شبكة عصبية مدرَّبة على الكلام البشري) بيشتغل جوه الموبايل.</li>
+      <li><b>بعد كده:</b> قطع الهدير تحت 75 هرتز، تخفيف المنطقة المكتومة، رفع وضوح الحروف، ضغط خفيف، وتوحيد الجهارة على −14 LUFS مع قفل القمة عند −1.5 dBTP. الفلاتر دي بتشتغل من غير أي تغيير في الطور، يعني صوتك مش بيتغير شكله.</li>
+      <li><b>مفيش صدى نهائي:</b> الصدى بيكرر أي دوشة فاضلة وبيخليها أوضح، عشان كده الأداة دي مش بتحط صدى خالص.</li>
+      <li><b>الحد الحقيقي:</b> لو الدوشة أعلى من صوتك، أي فلتر هيشيل حتة من صوتك معاها. أحسن حل دايمًا: سجّل في مكان هادي.</li>
+      <li><b>الملفات الطويلة:</b> تسجيل 10 دقايق ممكن ياخد من 20 لـ 60 ثانية على موبايل متوسط. أول مرة بس بتحمّل محرك العزل (حوالي 5 ميجا).</li>
+      <li><b>الآيفون:</b> بيفتح ويشتغل، لكن التثبيت على الشاشة الرئيسية بيحتاج خطوات من قائمة المشاركة في سفاري.</li>
+      <li><b>الخصوصية:</b> كل المعالجة بتحصل على الموبايل. مفيش تسجيل بيترفع لأي سيرفر.</li>
+    </ul>
+  </details>
+
+  <footer class="foot">صوت نضيف — أداة شخصية</footer>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+
+<script src="lame.min.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
