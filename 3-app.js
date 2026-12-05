@@ -2,7 +2,7 @@
 import { Rnnoise } from "./11-rnnoise.js";
 import {
   SR, FRAME, integratedLoudness, noiseFloor, peakDb, truePeakDb,
-  biquad, zeroPhaseEQ, compress, normalizeLoudness, trimSilence,
+  biquad, zeroPhaseEQ, compress, normalizeLoudness, limitTruePeak, trimSilence,
   encodeWav, toInt16,
 } from "./4-dsp.js";
 
@@ -122,6 +122,90 @@ async function clean(x, onStage) {
   return { y, before, after };
 }
 
+/* ---------- reverb (user controlled, off by default) ---------- */
+const RV_KEY = "sawti.reverb.v1";
+const RV_DEFAULT = { on: false, size: 35, mix: 25, tone: 60 };
+
+function loadRv() {
+  try {
+    const j = JSON.parse(localStorage.getItem(RV_KEY) || "null");
+    return j && typeof j === "object" ? { ...RV_DEFAULT, ...j } : { ...RV_DEFAULT };
+  } catch (e) { return { ...RV_DEFAULT }; }
+}
+function saveRv() {
+  try { localStorage.setItem(RV_KEY, JSON.stringify(rv)); } catch (e) {}
+}
+let rv = loadRv();
+
+const decaySeconds = (size) => 0.35 + (size / 100) * 3.15;
+const toneCutoff = (tone) => 1100 * Math.pow(10, (tone / 100) * 1.04);
+
+function sizeWords(size) {
+  const d = decaySeconds(size);
+  if (d < 0.7) return "أوضة صغيرة";
+  if (d < 1.5) return "أوضة";
+  if (d < 2.4) return "قاعة متوسطة";
+  return "قاعة كبيرة";
+}
+
+function makeIR(ctx, seconds, tone) {
+  const sr = ctx.sampleRate;
+  const len = Math.max(1, Math.round(seconds * sr));
+  const buf = ctx.createBuffer(1, len, sr);
+  const d = buf.getChannelData(0);
+  const preDelay = Math.round(0.012 * sr);
+  const fc = toneCutoff(tone);
+  const a = 1 - Math.exp((-2 * Math.PI * fc) / sr);
+  const decay = seconds / 3.2;
+  let lp = 0;
+  for (let i = 0; i < len; i++) {
+    lp += a * ((Math.random() * 2 - 1) - lp);
+    const t = i / sr;
+    const env = Math.exp(-t / decay);
+    const fade = i < preDelay ? 0 : Math.min(1, (i - preDelay) / (0.01 * sr));
+    d[i] = lp * env * fade;
+  }
+  let e = 0;
+  for (let i = 0; i < len; i++) e += d[i] * d[i];
+  const g = 1 / Math.sqrt(e + 1e-9);
+  for (let i = 0; i < len; i++) d[i] *= g;
+  return buf;
+}
+
+async function renderReverb(dry, s) {
+  const irSec = decaySeconds(s.size);
+  const tail = Math.round(irSec * SR) + 480;
+  const ctx = new OfflineAudioContext(1, dry.length + tail, SR);
+  const src = ctx.createBufferSource();
+  const dbuf = ctx.createBuffer(1, dry.length, SR);
+  dbuf.copyToChannel(dry, 0);
+  src.buffer = dbuf;
+
+  const dryGain = ctx.createGain();
+  const wetGain = ctx.createGain();
+  const lp = ctx.createBiquadFilter();
+  lp.type = "lowpass";
+  lp.frequency.value = toneCutoff(s.tone);
+  lp.Q.value = 0.5;
+
+  const conv = ctx.createConvolver();
+  conv.normalize = false;
+  conv.buffer = makeIR(ctx, irSec, s.tone);
+
+  const m = s.mix / 100;
+  dryGain.gain.value = Math.cos((m * Math.PI) / 2);
+  wetGain.gain.value = Math.sin((m * Math.PI) / 2) * 0.75;
+
+  src.connect(dryGain).connect(ctx.destination);
+  src.connect(conv).connect(lp).connect(wetGain).connect(ctx.destination);
+  src.start();
+
+  const rendered = await ctx.startRendering();
+  const y = Float32Array.from(rendered.getChannelData(0));
+  limitTruePeak(y, TP_CEILING);
+  return y;
+}
+
 /* ---------- waveform (RMS envelope on a fixed dB scale) ---------- */
 const WAVE_FLOOR_DB = -55;
 
@@ -209,21 +293,67 @@ function renderResult() {
   $("lufsAfter").textContent = fmt(a.lufs, 1) + " LUFS";
   $("peakAfter").textContent = fmt(a.peak, 1) + " dBTP";
 
-  const wavBlob = encodeWav(state.after, SR, 16);
-  setPlayer("playerAfter", wavBlob, "audio/wav");
-  const beforeBlob = encodeWav(state.before, SR, 16);
-  setPlayer("playerBefore", beforeBlob, "audio/wav");
-
+  setPlayer("playerBefore", encodeWav(state.before, SR, 16), "audio/wav");
   drawWave($("waveBefore"), state.before);
-  drawWave($("waveAfter"), state.after);
 
-  $("durText").textContent = (state.after.length / SR).toFixed(1) + " ثانية";
-  state.wavBlob = wavBlob;
+  state.dry = state.after;
+  syncReverbUI();
+  rebuildOutput();
+}
 
-  const mp3btn = $("dlMp3");
-  mp3btn.disabled = false;
-  mp3btn.textContent = "نزّل MP3";
+let rvTimer = null;
+let outToken = 0;
+
+async function rebuildOutput() {
+  const token = ++outToken;
+  if (!state.dry) return;
+  if (!rv.on) {
+    state.current = state.dry;
+    $("rvBusy").hidden = true;
+  } else {
+    $("rvBusy").hidden = false;
+    await yieldUI();
+    const y = await renderReverb(state.dry, rv);
+    if (token !== outToken) return;
+    state.current = y;
+    $("rvBusy").hidden = true;
+  }
+  state.wavBlob = encodeWav(state.current, SR, 16);
   state.mp3Blob = null;
+  setPlayer("playerAfter", state.wavBlob, "audio/wav");
+  drawWave($("waveAfter"), state.current);
+  $("durText").textContent = (state.current.length / SR).toFixed(1) + " ثانية";
+  const btn = $("dlMp3");
+  btn.textContent = "نزّل MP3";
+  btn.disabled = false;
+}
+
+function syncReverbUI() {
+  $("rvOn").checked = !!rv.on;
+  $("rvSize").value = rv.size;
+  $("rvMix").value = rv.mix;
+  $("rvTone").value = rv.tone;
+  $("rvState").textContent = rv.on ? "مفتوح" : "مقفول";
+  $("rvBody").classList.toggle("on", !!rv.on);
+  $("rvSizeVal").textContent = sizeWords(rv.size) + " · " + decaySeconds(rv.size).toFixed(1) + " ث";
+  $("rvMixVal").textContent = rv.mix + "%";
+  $("rvToneVal").textContent = rv.tone + "%";
+  $("rvNote").textContent = rv.on
+    ? "الصدى بيطوّل الملف شوية وبيكرر أي دوشة فاضلة، فخليه خفيف."
+    : "الصدى مقفول: اللي بتنزّله هو التنضيف بس، من غير أي صدى.";
+}
+
+function onReverbChange() {
+  rv = {
+    on: $("rvOn").checked,
+    size: Number($("rvSize").value),
+    mix: Number($("rvMix").value),
+    tone: Number($("rvTone").value),
+  };
+  saveRv();
+  syncReverbUI();
+  clearTimeout(rvTimer);
+  rvTimer = setTimeout(() => { rebuildOutput(); }, 220);
 }
 
 function setPlayer(id, blob, mime) {
@@ -387,14 +517,14 @@ function wire() {
     if (state.wavBlob) download(state.wavBlob, "wav");
   });
   $("dlMp3").addEventListener("click", async () => {
-    if (!state.after) return;
+    if (!state.current) return;
     const btn = $("dlMp3");
     if (state.mp3Blob) return download(state.mp3Blob, "mp3");
     btn.disabled = true;
     btn.textContent = "بجهز MP3…";
     await yieldUI();
     try {
-      state.mp3Blob = encodeMp3(state.after);
+      state.mp3Blob = encodeMp3(state.current);
       btn.textContent = "نزّل MP3";
       btn.disabled = false;
       download(state.mp3Blob, "mp3");
@@ -404,8 +534,13 @@ function wire() {
       toast("تحويل MP3 مشتغلش على المتصفح ده، استخدم WAV.");
     }
   });
+  for (const id of ["rvOn", "rvSize", "rvMix", "rvTone"]) {
+    $(id).addEventListener("input", onReverbChange);
+    $(id).addEventListener("change", onReverbChange);
+  }
+
   $("againBtn").addEventListener("click", () => {
-    state.before = state.after = null;
+    state.before = state.after = state.dry = state.current = null;
     state.wavBlob = state.mp3Blob = null;
     show("pick");
   });
