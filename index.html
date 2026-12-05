@@ -88,6 +88,38 @@
       <div class="badge"><bdi id="noiseDrop" dir="ltr">—</bdi> <span id="noiseDropLabel">دوشة أقل</span></div>
     </div>
 
+    <div class="card dncard">
+      <div class="cardtitle">قوة إزالة الدوشة</div>
+      <div class="dnpresets">
+        <button id="dnPreset1" class="chip">متوازن</button>
+        <button id="dnPreset2" class="chip">قوي</button>
+        <button id="dnPreset3" class="chip">أقصى</button>
+      </div>
+
+      <div class="dnbody" id="dnBody">
+        <div class="rvrow">
+          <div class="rvhead"><span>قوة التنضيف</span><output id="dnStrengthVal" dir="ltr">60%</output></div>
+          <input type="range" id="dnStrength" min="0" max="100" value="60">
+          <div class="rvscale"><span>خفيف</span><span>أقصى</span></div>
+        </div>
+
+        <label class="switchrow">
+          <input type="checkbox" id="dnColor">
+          <span class="track"><span class="knob"></span></span>
+          <span class="swlabel">تلوين الصوت (EQ + ضغط) · <bdi id="dnColorState">شغال</bdi></span>
+        </label>
+
+        <label class="switchrow">
+          <input type="checkbox" id="dnDouble">
+          <span class="track"><span class="knob"></span></span>
+          <span class="swlabel">مرورين عزل · <bdi id="dnDoubleState">مقفول</bdi></span>
+        </label>
+
+        <div class="rvnote" id="dnNote">كل ما ترفع القوة، الدوشة تقل.</div>
+        <div class="rvbusy" id="dnBusy" hidden>بجرب الإعدادات…</div>
+      </div>
+    </div>
+
     <div class="card rvcard">
       <div class="cardtitle">الريڤيرب (صدى)</div>
       <label class="switchrow">
