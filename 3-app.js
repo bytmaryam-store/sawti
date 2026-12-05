@@ -3,10 +3,10 @@ import { Rnnoise } from "./11-rnnoise.js";
 import {
   SR, FRAME, integratedLoudness, noiseFloor, peakDb, truePeakDb,
   biquad, zeroPhaseEQ, compress, normalizeLoudness, limitTruePeak, trimSilence,
-  encodeWav, toInt16,
+  spectralGate, noiseFloorSpectrum, dbToLin, encodeWav, toInt16,
 } from "./4-dsp.js";
 
-const TARGET_LUFS = -14;
+const TARGET_LUFS = -16;
 const TP_CEILING = -1.5;
 
 const $ = (id) => document.getElementById(id);
@@ -24,6 +24,7 @@ const state = {
   recTimer: null,
   chunks: [],
   busy: false,
+  rnOut: null,       // RNNoise output kept so strength changes don't re-run it
 };
 
 /* ---------- screen switching ---------- */
@@ -87,36 +88,90 @@ async function denoise(x, onProgress) {
 // RNNoise's frame pipeline adds 20 ms of latency; drop it so the exported
 // file lines up with what was recorded.
 const RN_DELAY = 960;
+const BED_DB = -26;   // how much of the untouched take sits under the result
 
-const EQ_FILTERS = [
+const HP_FILTERS = () => [
   biquad("highpass", 75, 0.707),
   biquad("highpass", 75, 0.707),   // 24 dB/octave under 75 Hz: rumble and car noise
+];
+const EQ_COLOR = () => [
+  ...HP_FILTERS(),
   biquad("peaking", 260, 1.0, -2.0), // take out the boxy part
-  biquad("peaking", 3200, 0.8, 2.6), // presence: letter clarity
+  biquad("peaking", 3200, 0.8, 1.6), // presence: letter clarity (kept gentle)
 ];
 
-async function clean(x, onStage) {
+/* ---------- denoise settings (strength is the user's to move) ---------- */
+const DN_KEY = "sawti.denoise.v2";
+const DN_DEFAULT = { strength: 60, color: true, double: false };
+const DN_PRESETS = {
+  dnPreset1: { strength: 60, color: true, double: false },   // متوازن
+  dnPreset2: { strength: 85, color: false, double: false },  // قوي
+  dnPreset3: { strength: 100, color: false, double: true },  // أقصى
+};
+
+function loadDn() {
+  try {
+    const j = JSON.parse(localStorage.getItem(DN_KEY) || "null");
+    return j && typeof j === "object" ? { ...DN_DEFAULT, ...j } : { ...DN_DEFAULT };
+  } catch (e) { return { ...DN_DEFAULT }; }
+}
+function saveDn() {
+  try { localStorage.setItem(DN_KEY, JSON.stringify(dn)); } catch (e) {}
+}
+let dn = loadDn();
+
+async function clean(x, onStage, opts = dn, rnOut = null) {
   const before = { noise: noiseFloor(x), lufs: integratedLoudness(x), peak: peakDb(x) };
 
-  onStage("بشيل الدوشة بمحرك عزل حقيقي…", 0.04);
-  const den = await denoise(x, (p) => onStage("بشيل الدوشة بمحرك عزل حقيقي…", 0.04 + p * 0.5));
+  let den = rnOut;
+  if (!den) {
+    onStage("بشيل الدوشة بمحرك عزل حقيقي…", 0.04);
+    den = await denoise(x, (p) => onStage("بشيل الدوشة بمحرك عزل حقيقي…", 0.04 + p * 0.38));
+  }
+  state.rnOut = den;
 
-  onStage("بقص الصمت الزايد…", 0.56);
-  await yieldUI();
-  const shifted = den.subarray(Math.min(RN_DELAY, den.length));
-  let y = Float32Array.from(trimSilence(shifted, -45, 130));
+  // line the neural pass up with the original: its frame pipeline adds 20 ms
+  const n = Math.max(0, Math.min(den.length - RN_DELAY, x.length));
+  const dry = x.subarray(0, n);
+  let y = Float32Array.from(den.subarray(RN_DELAY, RN_DELAY + n));
 
-  onStage("بشيل الهدير والترددات الواطية…", 0.6);
-  await yieldUI();
-  y = zeroPhaseEQ(y, EQ_FILTERS);
+  if (opts.double) {
+    onStage("بمرر محرك العزل مرة تانية…", 0.42);
+    await yieldUI();
+    const d2 = await denoise(y, (p) => onStage("بمرر محرك العزل مرة تانية…", 0.42 + p * 0.12));
+    y = Float32Array.from(d2.subarray(RN_DELAY, RN_DELAY + n));
+  }
 
-  onStage("بضغط المستوى عشان الكلام يبان متساوي…", 0.78);
-  await yieldUI();
-  compress(y, { threshold: -20, ratio: 2.5, knee: 8, attackMs: 8, releaseMs: 150 });
+  if (opts.strength > 0) {
+    onStage("بشيل الدوشة اللي فاضلة جوه الكلام…", 0.56);
+    await yieldUI();
+    const est = noiseFloorSpectrum(dry);
+    y = spectralGate(y, opts.strength, est);
+  }
 
-  onStage("بوحّد الجهارة على −14 LUFS وأقفل القمة…", 0.86);
+  // a whisper of the untouched take under everything: without it the pauses go
+  // dead silent and the voice sounds like it is being switched on and off
+  const bed = dbToLin(BED_DB);
+  for (let i = 0; i < y.length; i++) y[i] += dry[i] * bed;
+
+  onStage("بقص الصمت الزايد…", 0.68);
   await yieldUI();
-  normalizeLoudness(y, TARGET_LUFS, TP_CEILING);
+  y = Float32Array.from(trimSilence(y, -45, 130));
+
+  onStage("بشيل الهدير والترددات الواطية…", 0.72);
+  await yieldUI();
+  y = zeroPhaseEQ(y, opts.color ? EQ_COLOR() : HP_FILTERS());
+
+  if (opts.color) {
+    onStage("بضغط المستوى عشان الكلام يبان متساوي…", 0.8);
+    await yieldUI();
+    compress(y, { threshold: -20, ratio: 2.0, knee: 8, attackMs: 8, releaseMs: 150 });
+  }
+
+  const target = TARGET_LUFS;
+  onStage("بوحّد الجهارة وأقفل القمة…", 0.88);
+  await yieldUI();
+  normalizeLoudness(y, target, TP_CEILING);
 
   const after = { noise: noiseFloor(y), lufs: integratedLoudness(y), peak: truePeakDb(y) };
   return { y, before, after };
@@ -356,6 +411,62 @@ function onReverbChange() {
   rvTimer = setTimeout(() => { rebuildOutput(); }, 220);
 }
 
+/* ---------- denoise controls ---------- */
+function syncDnUI() {
+  $("dnStrength").value = dn.strength;
+  $("dnStrengthVal").textContent = dn.strength <= 0 ? "مقفول" : dn.strength + "%";
+  $("dnColor").checked = !!dn.color;
+  $("dnDouble").checked = !!dn.double;
+  $("dnColorState").textContent = dn.color ? "شغال" : "مقفول";
+  $("dnDoubleState").textContent = dn.double ? "شغال" : "مقفول";
+  $("dnBody").classList.toggle("dim", dn.strength <= 0);
+  for (const [id, p] of Object.entries(DN_PRESETS)) {
+    const on = p.strength === dn.strength && p.color === dn.color && p.double === dn.double;
+    $(id).classList.toggle("sel", on);
+  }
+  $("dnNote").textContent = dn.strength <= 0
+    ? "التنضيف التاني مقفول: هتسمع ناتج محرك العزل بس."
+    : dn.double
+      ? "مرورين عزل: أقوى في الدوشة، وممكن يبان صناعي شوية في الأصوات الهامسة."
+      : "كل ما ترفع القوة، الدوشة تقل، بس ممكن الكلام يبان أنضف وأقل طبيعية.";
+}
+
+let dnTimer = null;
+let dnToken = 0;
+
+async function rebuildDenoise() {
+  if (!state.rnOut || state.busy) return;
+  const token = ++dnToken;
+  $("dnBusy").hidden = false;
+  try {
+    const { y, after } = await clean(state.before, () => {}, dn, state.rnOut);
+    if (token !== dnToken) return;
+    state.after = y;
+    state.afterStats = after;
+    renderResult();
+  } catch (e) {
+    console.error(e);
+  } finally {
+    if (token === dnToken) $("dnBusy").hidden = true;
+  }
+}
+
+function applyDn(next) {
+  dn = { ...dn, ...next };
+  saveDn();
+  syncDnUI();
+  clearTimeout(dnTimer);
+  dnTimer = setTimeout(rebuildDenoise, 260);
+}
+
+function onDnChange() {
+  applyDn({
+    strength: Number($("dnStrength").value),
+    color: $("dnColor").checked,
+    double: $("dnDouble").checked,
+  });
+}
+
 function setPlayer(id, blob, mime) {
   const el = $(id);
   if (el.dataset.url) URL.revokeObjectURL(el.dataset.url);
@@ -539,8 +650,18 @@ function wire() {
     $(id).addEventListener("change", onReverbChange);
   }
 
+  for (const id of ["dnStrength", "dnColor", "dnDouble"]) {
+    $(id).addEventListener("input", onDnChange);
+    $(id).addEventListener("change", onDnChange);
+  }
+  for (const [id, p] of Object.entries(DN_PRESETS)) {
+    $(id).addEventListener("click", () => applyDn(p));
+  }
+  syncDnUI();
+
   $("againBtn").addEventListener("click", () => {
     state.before = state.after = state.dry = state.current = null;
+    state.rnOut = null;
     state.wavBlob = state.mp3Blob = null;
     show("pick");
   });
@@ -576,4 +697,8 @@ if ("serviceWorker" in navigator) {
 }
 
 // exposed for automated checks
-window.__sawti = { runClean, clean, state, decodeToMono48 };
+window.__sawti = {
+  runClean, clean, state, decodeToMono48,
+  getDn: () => ({ ...dn }),
+  setDn: async (o) => { dn = { ...dn, ...o }; saveDn(); syncDnUI(); await rebuildDenoise(); return { ...dn }; },
+};
