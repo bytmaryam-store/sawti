@@ -213,3 +213,18 @@ input[type="range"]::-moz-range-track { height: 6px; border-radius: 99px; backgr
 input[type="range"]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 50%; background: var(--gold); border: 2px solid #10161f; }
 .rvnote { font-size: 12px; color: var(--dim); margin-top: 4px; }
 .rvbusy { font-size: 12px; color: var(--gold); margin-top: 6px; }
+
+/* denoise strength panel */
+.dncard { padding-top: 16px; }
+.dnpresets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 4px 0 16px; }
+.chip {
+  font: inherit; font-size: 14px; font-weight: 600; color: var(--dim);
+  background: #16202c; border: 1px solid var(--line); border-radius: 99px;
+  padding: 8px 6px; cursor: pointer; transition: background .15s ease, color .15s ease, border-color .15s ease;
+}
+.chip.sel { color: #10161f; background: var(--gold); border-color: var(--gold); }
+.dnbody { transition: opacity .18s ease; }
+.dnbody.dim .rvrow { opacity: .45; pointer-events: none; }
+.dncard .switchrow { margin-bottom: 14px; }
+.dncard .swlabel { font-size: 14px; }
+.dncard .swlabel bdi { color: var(--gold); font-weight: 600; }
