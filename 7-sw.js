@@ -2,15 +2,15 @@ const CACHE = "sawti-v1";
 const ASSETS = [
   "./",
   "./index.html",
-  "./style.css",
-  "./app.js",
-  "./dsp.js",
-  "./rnnoise.js",
-  "./lame.min.js",
-  "./manifest.webmanifest",
-  "./icon-192.png",
-  "./icon-512.png",
-  "./maskable-512.png",
+  "./2-style.css",
+  "./3-app.js",
+  "./4-dsp.js",
+  "./11-rnnoise.js",
+  "./5-lame.min.js",
+  "./6-manifest.webmanifest",
+  "./8-icon-192.png",
+  "./9-icon-512.png",
+  "./10-maskable-512.png",
 ];
 
 self.addEventListener("install", (e) => {
