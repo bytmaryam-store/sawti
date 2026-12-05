@@ -88,6 +88,37 @@
       <div class="badge"><bdi id="noiseDrop" dir="ltr">—</bdi> <span id="noiseDropLabel">دوشة أقل</span></div>
     </div>
 
+    <div class="card rvcard">
+      <div class="cardtitle">الريڤيرب (صدى)</div>
+      <label class="switchrow">
+        <input type="checkbox" id="rvOn">
+        <span class="track"><span class="knob"></span></span>
+        <span class="swlabel" id="rvState">مقفول</span>
+      </label>
+
+      <div class="rvbody" id="rvBody">
+        <div class="rvrow">
+          <div class="rvhead"><span>حجم المكان</span><output id="rvSizeVal" dir="ltr">0.8 ث</output></div>
+          <input type="range" id="rvSize" min="0" max="100" value="35">
+          <div class="rvscale"><span>أوضة صغيرة</span><span>قاعة كبيرة</span></div>
+        </div>
+
+        <div class="rvrow">
+          <div class="rvhead"><span>نسبة الصدى</span><output id="rvMixVal" dir="ltr">25%</output></div>
+          <input type="range" id="rvMix" min="0" max="100" value="25">
+        </div>
+
+        <div class="rvrow">
+          <div class="rvhead"><span>لمعة الصدى</span><output id="rvToneVal" dir="ltr">60%</output></div>
+          <input type="range" id="rvTone" min="0" max="100" value="60">
+          <div class="rvscale"><span>غامق</span><span>لامع</span></div>
+        </div>
+
+        <div class="rvnote" id="rvNote">الصدى مقفول: اللي بتنزّله هو التنضيف بس، من غير أي صدى.</div>
+        <div class="rvbusy" id="rvBusy" hidden>بجهّز الصدى…</div>
+      </div>
+    </div>
+
     <div class="card stats">
       <div class="stat"><span id="lufsAfter" dir="ltr">—</span><small>الجهارة</small></div>
       <div class="stat"><span id="peakAfter" dir="ltr">—</span><small>أعلى قمة</small></div>
