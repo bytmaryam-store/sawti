@@ -1,10 +1,10 @@
 // app.js — واجهة واستوديو "صوت نضيف"
-import { Rnnoise } from "./rnnoise.js";
+import { Rnnoise } from "./11-rnnoise.js";
 import {
   SR, FRAME, integratedLoudness, noiseFloor, peakDb, truePeakDb,
   biquad, zeroPhaseEQ, compress, normalizeLoudness, trimSilence,
   encodeWav, toInt16,
-} from "./dsp.js";
+} from "./4-dsp.js";
 
 const TARGET_LUFS = -14;
 const TP_CEILING = -1.5;
